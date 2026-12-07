@@ -4,6 +4,7 @@ import SwiftUI
 
 final class GhosttySurfaceView: NSView {
   private let app: ghostty_app_t
+  private let windowAppearance: GhosttyWindowAppearance
   private var surface: ghostty_surface_t?
   private let commandCString: [CChar]
   private let cwdCString: [CChar]?
@@ -18,9 +19,13 @@ final class GhosttySurfaceView: NSView {
   private var pendingTitle: String?
   private var trackingArea: NSTrackingArea?
   private var didApplyInitialSize = false
+  private var didConfigureWindow = false
+  /// Set by toggle_background_opacity; the configured opacity itself never changes.
+  private var isBackgroundOpaque = false
 
-  init(app: ghostty_app_t, config: AppifyConfig) {
+  init(app: ghostty_app_t, windowAppearance: GhosttyWindowAppearance, config: AppifyConfig) {
     self.app = app
+    self.windowAppearance = windowAppearance
     let command = config.resolvedCommand
     self.commandCString = Array(command.utf8CString)
     self.cwdCString = config.cwd.map { Array($0.utf8CString) }
@@ -75,6 +80,7 @@ final class GhosttySurfaceView: NSView {
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
+    configureWindowIfNeeded()
     applyInitialWindowSizeIfNeeded()
     updateSurfaceSize()
     updateTrackingAreas()
@@ -330,6 +336,18 @@ final class GhosttySurfaceView: NSView {
     }
   }
 
+  /// Handles toggle_background_opacity for this surface's window by switching between
+  /// the configured opacity and fully opaque, so a second toggle restores the configured
+  /// value. As in Ghostty, it does nothing when the config is already opaque or the
+  /// window is in native fullscreen.
+  func toggleBackgroundOpacity() {
+    guard windowAppearance.backgroundOpacity < 1, let window,
+      !window.styleMask.contains(.fullScreen)
+    else { return }
+    isBackgroundOpaque.toggle()
+    windowAppearance.applyBackground(to: window, forceOpaque: isBackgroundOpaque)
+  }
+
   private func createSurface() {
     var config = ghostty_surface_config_new()
     config.userdata = Unmanaged.passUnretained(self).toOpaque()
@@ -375,6 +393,37 @@ final class GhosttySurfaceView: NSView {
 
     let fbRect = convertToBacking(bounds)
     ghostty_surface_set_size(surface, UInt32(fbRect.width), UInt32(fbRect.height))
+  }
+
+  private func configureWindowIfNeeded() {
+    guard !didConfigureWindow, let window else { return }
+    didConfigureWindow = true
+    // Deferred because changing the style mask replaces the window's frame view, which
+    // crashes AppKit if it happens while SwiftUI is still laying out this hierarchy.
+    DispatchQueue.main.async {
+      self.windowAppearance.applyDecoration(to: window)
+      // Windows without configured transparency keep SwiftUI's default background.
+      if self.windowAppearance.backgroundOpacity < 1 {
+        self.windowAppearance.applyBackground(to: window, forceOpaque: false)
+        self.observeFullScreenChanges(of: window)
+      }
+      // SwiftUI does not make a representable view the first responder, so key presses
+      // were dropped until the user clicked into the terminal.
+      window.makeFirstResponder(self)
+    }
+  }
+
+  /// Native fullscreen is always opaque, so the background is resynced on entry and exit.
+  private func observeFullScreenChanges(of window: NSWindow) {
+    for name in [NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification] {
+      NotificationCenter.default.addObserver(
+        self, selector: #selector(windowFullScreenDidChange), name: name, object: window)
+    }
+  }
+
+  @objc private func windowFullScreenDidChange(_ notification: Notification) {
+    guard let window else { return }
+    windowAppearance.applyBackground(to: window, forceOpaque: isBackgroundOpaque)
   }
 
   private func applyInitialWindowSizeIfNeeded() {
@@ -480,10 +529,11 @@ final class GhosttySurfaceView: NSView {
 
 struct GhosttySurfaceViewRepresentable: NSViewRepresentable {
   let app: ghostty_app_t
+  let windowAppearance: GhosttyWindowAppearance
   let config: AppifyConfig
 
   func makeNSView(context: Context) -> GhosttySurfaceView {
-    GhosttySurfaceView(app: app, config: config)
+    GhosttySurfaceView(app: app, windowAppearance: windowAppearance, config: config)
   }
 
   func updateNSView(_ nsView: GhosttySurfaceView, context: Context) {

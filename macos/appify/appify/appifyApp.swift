@@ -16,6 +16,7 @@ struct AppifyApp: App {
       ContentView(
         ghosttyVersion: ghostty.version,
         ghosttyApp: ghostty.app!,
+        windowAppearance: ghostty.windowAppearance,
         config: config
       )
     }

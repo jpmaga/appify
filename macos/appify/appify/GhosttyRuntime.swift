@@ -4,6 +4,7 @@ import GhosttyKit
 
 final class GhosttyRuntime {
   let version: String
+  let windowAppearance: GhosttyWindowAppearance
   private(set) var app: ghostty_app_t?
   private var argvStorage: [UnsafeMutablePointer<CChar>] = []
   private var argvPointers: [UnsafeMutablePointer<CChar>?] = []
@@ -35,6 +36,8 @@ final class GhosttyRuntime {
       configUrl.path.withCString { ghostty_config_load_file(config, $0) }
     }
     ghostty_config_finalize(config)
+    // Read after finalising so the values reflect the bundled appify.ghostty overrides.
+    windowAppearance = GhosttyWindowAppearance(config: config)
 
     if ProcessInfo.processInfo.environment["APPIFY_DEBUG_CONFIG"] == "1" {
       var bg = ghostty_config_color_s()
@@ -102,6 +105,13 @@ final class GhosttyRuntime {
         guard let surfaceView = GhosttyRuntime.surfaceView(from: target) else { return false }
         DispatchQueue.main.async {
           surfaceView.requestClose()
+        }
+        return true
+      case GHOSTTY_ACTION_TOGGLE_BACKGROUND_OPACITY:
+        // Ghostty resolves the keybinding, so users can remap or remove it in config.
+        guard let surfaceView = GhosttyRuntime.surfaceView(from: target) else { return false }
+        DispatchQueue.main.async {
+          surfaceView.toggleBackgroundOpacity()
         }
         return true
 
